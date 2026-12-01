@@ -14,7 +14,8 @@ enum {
     GRN, // Green
     ORG, // Orange
     CYN, // Cyan
-    GHO  // Ghost piece ID
+    GHO, // Ghost piece ID
+    CLR  // Line clear animation ID
 };
 
 // Game states to switch between

@@ -35,8 +35,10 @@ char nextID = 0;               // ID used to display the upcoming piece
 unsigned char clearedLines = 0; // Counter for every line cleared, for every 10 lines, a level increases
 unsigned char level = 0;        // Level the game is on, determines how fast a piece drops
 
-char timer = 0;                // Timer for dropping the piece over time
+char gravityTimer = 0;         // Timer for dropping the piece over time
 char hitFloor = 0;             // Boolean flag to check if the piece has hit the floor
+char delayTimer = 0;           // Timer to create a pause after a piece drops
+char linesFound = 0;           // Counter for lines cleared, used to move them down
 
 char dropCount = 0;            // Counter used to give score for quickly dropping a piece (both soft and hard dropping)
 unsigned int  score = 0;       // Score earned when playing the game, fairly self-explanatory
@@ -216,69 +218,86 @@ void highScoreLoop() {
 char fallSpeeds[26] = {48, 43, 38, 33, 28, 23, 18, 13, 8, 6, 5, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 1, 1, 1, 1};
 void gameLoop() {
     if (hitFloor) {
-        char newID = randomPieceID();
-        
-        checkLines();
-        
-        // If the 'hitFloor' flag is set, a new piece is created at the top of the screen
-        line = 10; column = 16; rot = 0;
-        
-        // Tries to ensure the new piece that drops is different from both visible pieces
-        for (int i = 0; i < 5; i++) {
-            if (newID == pieceID || newID == nextID) {
-                newID = randomPieceID();
-            } else {
-                break;
+        if (delayTimer-- == 20) {
+            linesFound = 0;
+            checkLines();
+        } else if (delayTimer == 0) {
+            // The input buffer is cleared to avoid issues with holding down during this pause
+        #ifdef _WIN32
+            FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
+        #else
+            tcflush(STDIN_FILENO, TCIFLUSH);
+        #endif
+
+            // Lines are only moved down after the delay from landing
+            if (linesFound) {
+                moveLinesDown(linesFound);
+            }
+            
+            char newID = randomPieceID();
+
+            // If the 'hitFloor' flag is set, a new piece is created at the top of the screen
+            line = 10; column = 16; rot = 0;
+            
+            // Tries to ensure the new piece that drops is different from both visible pieces
+            for (int i = 0; i < 5; i++) {
+                if (newID == pieceID || newID == nextID) {
+                    newID = randomPieceID();
+                } else {
+                    break;
+                }
+            }
+
+            pieceID = nextID;
+            nextID = newID;
+            hitFloor = 0; dropCount = 0;
+            ghLine = line;
+            // Check if there are tiles where the piece spawns, if there are, it's game over
+            if (checkBoundaries(0) != 0) {
+                gameState = GAMEOVER_STATE;
+                renderFrame(1);
+                return;
             }
         }
 
-        pieceID = nextID;
-        nextID = newID;
-        hitFloor = 0; dropCount = 0;
-        // Check if there are tiles where the piece spawns, if there are, it's game over
-        if (checkBoundaries(0) != 0) {
-            gameState = GAMEOVER_STATE;
-            ghLine = line; // Fixes a slight visual bug with the ghost piece on game over
-            renderFrame(1);
-            return;
-        }
+        renderFrame(0);
     } else {
         // If the hitFloor flag isn't set, move the piece normally
         clearPiece(0); // Regular piece
         clearPiece(1); // Ghost piece
-    }
 
-    // Every 10 lines the level increases
-    level = clearedLines / 10;
+        // Every 10 lines the level increases
+        level = clearedLines / 10;
 
-    handleInput(); // Input handling
-    
-    // Moves the ghost piece, essentially "hard dropping" it to the lowest position
-    ghLine = line; 
+        handleInput(); // Input handling
+        
+        // Moves the ghost piece, essentially "hard dropping" it to the lowest position
+        ghLine = line; 
 
-    while (checkBoundaries(1) == 0) {
-        ghLine++;
-    }
-    ghLine--;
-
-    // Every couple of frames the piece automatically moves down a line
-    if (++timer > fallSpeeds[level]) {
-        timer = 0;
-        line++;
-
-        // Finding a non empty tile while moving down means a floor has been hit
-        if (checkBoundaries(0) != 0) {
-            line--;
-            dropCount--; // - 1 because it counts 1 extra line for the floor collision check
-            hitFloor = 1;
-            if (dropCount > 0) score += dropCount;
-            dropCount = 0;
+        while (checkBoundaries(1) == 0) {
+            ghLine++;
         }
+        ghLine--;
+
+        // Every couple of frames the piece automatically moves down a line
+        if (++gravityTimer > fallSpeeds[level]) {
+            gravityTimer = 0;
+            line++;
+
+            // Finding a non empty tile while moving down means a floor has been hit
+            if (checkBoundaries(0) != 0) {
+                line--;
+                dropCount--; // - 1 because it counts 1 extra line for the floor collision check
+                hitFloor = 1; delayTimer = 25;
+                if (dropCount > 0) score += dropCount;
+                dropCount = 0;
+            }
+        }
+
+        if (score > 999999999) score = 999999999; // score cap
+
+        renderFrame(1);
     }
-
-    if (score > 999999999) score = 999999999; // score cap
-
-    renderFrame(1);
 }
 
 void pauseLoop() {
@@ -336,7 +355,7 @@ void resetGame() {
     fflush(stdout);
 
     score = 0; rot = 0; level = 0; clearedLines = 0;
-    dropCount = 0; timer = 0;
+    dropCount = 0; gravityTimer = 0;
 
     // Main loop initialization
     initializeGrid();
@@ -433,12 +452,23 @@ void displayGrid() {
         printf("%s%s", playArea[gameStyle], visualsTable[gameStyle][3]); // Play area left
         for (int j = 6; j < 26; j += 2) {
             if (Grid[i][j] != ' ') { 
-                pieceColor(Grid[i][j]);
+                if (Grid[i][j] != CLR) {
+                    pieceColor(Grid[i][j]);
+                } else {
+                    // Line clear animation
+                    const char *clearBlocks[] = {" .", " .", "░░", "▒▒", "██"};
+                    
+                    const char *color = (delayTimer / 4) < 2 ? playArea[gameStyle] : regular[gameStyle];
+                    const char *block = gameStyle ? clearBlocks[delayTimer / 4] : clearBlocks[0];
+
+                    printf("%s%s", color, block);
+                }
+                
             } else {
                 printf("%c%c", Grid[i][j],Grid[i][j+1]);
             }
         }
-        printf("%s", visualsTable[gameStyle][4]); // Play area right
+        printf("%s%s", playArea[gameStyle], visualsTable[gameStyle][4]); // Play area right
 
         displayRightColumns(i);
     }
@@ -639,9 +669,7 @@ char tryWallKick(char flag) {
 // Stores the found lines so only the lines above them are moved downward
 char foundLinesArr[4] = {};
 
-void checkLines() {
-    char linesFound = 0;
-    
+void checkLines() {   
     // Only checks the 4 lines around the center, since those are the only ones that can have cleared lines
     for (int i = -1; i < 3; i++) {
         // Check to not remove the OOB tiles under the play area
@@ -666,28 +694,13 @@ void checkLines() {
     // Score changes based on line count and level, like the NES version
     static const int baseScore[] = {0, 40, 100, 300, 1200};
     score += baseScore[linesFound] * (level + 1);
-
-    // Pauses briefly to showcase the cleared lines before moving down and to give slight breathing room
-    renderFrame(0);
-    printf("\e[H");
-    usleep(1000000 / 5);
-    // The input buffer is cleared to avoid issues with holding down during this pause
-#ifdef _WIN32
-    FlushConsoleInputBuffer(GetStdHandle(STD_INPUT_HANDLE));
-#else
-    tcflush(STDIN_FILENO, TCIFLUSH);
-#endif
-
-    if (linesFound) {
-        moveLinesDown(linesFound);
-    }
 }
 
 void clearLine(int line) {
     // 'i' is the column in this case
     for (int i = 6; i < 26; i += 2) {
-        Grid[line][i] = ' ';
-        Grid[line][i+1] = '.';
+        Grid[line][i] = CLR;
+        Grid[line][i+1] = CLR;
     }
 }
 
@@ -719,13 +732,13 @@ void handleInput() {
                 dropCount++;
             }
             line--;
-            // Setting the timer to the limit is a bit janky but ensures
+            // Setting the gravityTimer to the limit is a bit janky but ensures
             // the floor hit check is done immediately while hard dropping
-            timer += fallSpeeds[level] + 1;
+            gravityTimer += fallSpeeds[level] + 1;
             break;
         case 252: // Down
             // Soft dropping
-            timer += fallSpeeds[level] + 1; // Same thing as hard dropping 
+            gravityTimer += fallSpeeds[level] + 1; // Same thing as hard dropping 
             dropCount++; // Holding down increases the dropCount
             break;
         case 253: // Right
