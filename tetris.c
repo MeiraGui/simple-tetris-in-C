@@ -593,51 +593,45 @@ void pieceColor(char colorID) {
 // 0 = regular piece, 1 = ghost piece
 void displayPiece(char flag) {    
     char dLine = flag ? ghLine : line;
+    char pieceChar = flag ? GHO : pieceID;
 
-    for (int i = -1; i < 3; i++) {
-        for (int j = -4; j < 4; j += 2) {
-            char pieceChar = flag ? GHO : pieceTable[pieceID][rot][centerLine+i][centerColumn+(j/2)];
-            if (pieceTable[pieceID][rot][centerLine+i][centerColumn+(j/2)] != ' ') {
-                Grid[dLine+i][column+j] = pieceChar;
-                Grid[dLine+i][column+(j+1)] = pieceChar;
-            }
-        }
+    for (int i = 0; i < 4; i++) {
+        Grid[dLine+pieceTable[pieceID][rot][i].y][column+(pieceTable[pieceID][rot][i].x*2)] = pieceChar;
+        Grid[dLine+pieceTable[pieceID][rot][i].y][column+(pieceTable[pieceID][rot][i].x*2 + 1)] = pieceChar;
     }
 }
 
 void displayNextPiece() {   
-    for (int i = -1; i < 3; i++) {
-        for (int j = -4; j < 4; j += 2) {
-            Grid[3+i][8+j] = pieceTable[nextID][0][centerLine+i][centerColumn+(j/2)];
-            Grid[3+i][8+(j+1)] = pieceTable[nextID][0][centerLine+i][centerColumn+(j/2)];
+    // Clears the next piece spot first
+    for (int i = 2; i < 6; i++) {
+        for (int j = 4; j < 12; j += 2) {
+            Grid[i][j] = ' '; Grid[i][j+1] = ' ';
         }
+    }
+    
+    for (int i = 0; i < 4; i++) {
+        Grid[3+pieceTable[nextID][0][i].y][8+(pieceTable[nextID][0][i].x*2)] = nextID;
+        Grid[3+pieceTable[nextID][0][i].y][8+(pieceTable[nextID][0][i].x*2 + 1)] = nextID;
     }
 }
 
 // 0 = regular piece, 1 = ghost piece
 void clearPiece(char flag) {  
     char cLine = flag ? ghLine : line;
-    for (int i = -1; i < 3; i++) {
-        for (int j = -4; j < 4; j += 2) {
-            if (pieceTable[pieceID][rot][centerLine+i][centerColumn+(j/2)] != ' ') {
-                Grid[cLine+i][column+j] = ' ';
-                Grid[cLine+i][column+(j+1)] = '.';
-            }
-        }
+
+    for (int i = 0; i < 4; i++) {
+        Grid[cLine+pieceTable[pieceID][rot][i].y][column+(pieceTable[pieceID][rot][i].x*2)] = ' ';
+        Grid[cLine+pieceTable[pieceID][rot][i].y][column+(pieceTable[pieceID][rot][i].x*2 + 1)] = '.';
     }
 }
 
 // 0 = regular piece, 1 = ghost piece
 char checkBoundaries(char flag) { 
     char bLine = flag ? ghLine : line;
-    
-    for (int i = -1; i < 3; i++) {
-        for (int j = -4; j < 4; j += 2) {
-            if (pieceTable[pieceID][rot][centerLine+i][centerColumn+(j/2)] != ' ') {
-                if (Grid[bLine+i][column+j] != ' ') {
-                    return 1;
-                }
-            }
+
+    for (int i = 0; i < 4; i++) {
+        if (Grid[bLine+pieceTable[pieceID][rot][i].y][column+(pieceTable[pieceID][rot][i].x*2)] != ' ') {
+            return 1;
         }
     }
 
@@ -739,7 +733,11 @@ void handleInput() {
         case 252: // Down
             // Soft dropping
             gravityTimer += fallSpeeds[level] + 1; // Same thing as hard dropping 
-            dropCount++; // Holding down increases the dropCount
+            line++;
+            if (checkBoundaries(0) == 0) {
+                score++;
+            }
+            line--;
             break;
         case 253: // Right
             column += 2;
@@ -755,14 +753,14 @@ void handleInput() {
             break;
         case 'Z':
             rot--;
-            rot &= 3;
+            rot &= rotAmounts[pieceID];
             if (checkBoundaries(0) != 0) {
                 rot += tryWallKick(0); // Left bias
             }
             break;
         case 'X':
             rot++;
-            rot &= 3;
+            rot &= rotAmounts[pieceID];
             if (checkBoundaries(0) != 0) {
                 rot -= tryWallKick(1); // Right bias
             }
@@ -774,8 +772,8 @@ void handleInput() {
             break;
     }
 
-    // ANDed to 3 to make sure the rotations don't get out of bounds
-    rot &= 3;
+    // ANDed to make sure the rotations don't get out of bounds
+    rot &= rotAmounts[pieceID];
 
     // ANDed to 0x1F to make sure the pieces wrap around if they get out of bounds
     line &= 0x1F;
